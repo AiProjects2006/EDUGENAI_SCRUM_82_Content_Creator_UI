@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Plus,
   Pencil,
@@ -14,6 +15,7 @@ import {
   CheckCircle,
   Sparkles,
   Presentation,
+  Compass,
   X
 } from 'lucide-react';
 import BackofficeLayout from '../../../components/layout/BackofficeLayout';
@@ -49,6 +51,7 @@ const AVAILABLE_ICONS = [
 ];
 
 function ModuleManagement() {
+  const navigate = useNavigate();
   const [courses, setCourses] = useState([]);
   const [modules, setModules] = useState([]);
   const [slides, setSlides] = useState([]);
@@ -515,6 +518,20 @@ function ModuleManagement() {
                       >
                         <Plus size={14} />
                         Add Slide
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn-add-slide-small"
+                        style={{ background: '#FAF5FF', borderColor: '#C4B5FD', color: '#5B21B6' }}
+                        onClick={() => {
+                          const cId = module.courseId || selectedCourse;
+                          navigate(`/activities?courseId=${cId}&moduleId=${module.moduleId}`);
+                        }}
+                        title="Create & publish Q&A stage activity for this module"
+                      >
+                        <Compass size={14} />
+                        Stage Activity
                       </button>
 
                       <button

@@ -1,21 +1,18 @@
+import { useState } from "react";
 import {
-    Settings2,
-    CircleHelp,
-    CheckSquare,
-    AlignLeft,
-    Link2,
-    Layers3,
-    ListOrdered,
-    PenLine,
-    BookOpen,
-    Crosshair,
-    Calculator,
-    Lightbulb,
-    Timer,
-    BarChart3,
-    Trophy,
     Sparkles,
-    ChevronRight
+    CircleHelp,
+    AlignLeft,
+    Layers3,
+    CheckCheck,
+    ArrowDownUp,
+    MousePointer2,
+    ChartColumn,
+    TextCursorInput,
+    ScanSearch,
+    BrainCircuit,
+    BriefcaseBusiness,
+    ChevronDown
 } from "lucide-react";
 
 import {
@@ -25,135 +22,118 @@ import {
 
 const icons = {
     circle: CircleHelp,
-    check: CheckSquare,
     lines: AlignLeft,
-    link: Link2,
     cards: Layers3,
-    list: ListOrdered,
-    edit: PenLine,
-    book: BookOpen,
-    target: Crosshair,
-    calc: Calculator,
-    bulb: Lightbulb,
-    timer: Timer,
-    chart: BarChart3,
-    trophy: Trophy
+    trueFalse: CheckCheck,
+    sorting: ArrowDownUp,
+    dragDrop: MousePointer2,
+    poll: ChartColumn,
+    shortAnswer: TextCursorInput,
+    hotspot: ScanSearch,
+    problemSolving: BrainCircuit,
+    applicationBased: BriefcaseBusiness,
 };
 
 function ActivityConfiguration({
-    settings,
-    onSettingChange,
-    onGenerate,
-    isGenerating
-}) {
-    const difficultyIndex = Math.max(
-        0,
-        difficultyLevels.indexOf(settings.difficulty)
+                                   settings,
+                                   onSettingChange
+                               }) {
+    const [showCustomDetails, setShowCustomDetails] = useState(
+        Boolean(settings.title || settings.description)
     );
 
     return (
-        <section className="activity-configuration-card">
-            <div className="activity-section-heading">
-                <div className="activity-section-heading-title">
-                    <Settings2 size={15} />
-                    <span>Question Type & AI Config</span>
-                </div>
-                <ChevronRight size={13} />
-            </div>
+        <section className="activity-configuration-card creative-card">
 
-            <div className="activity-config-group">
+            <div className="activity-config-group" style={{ marginBottom: "18px" }}>
                 <span className="activity-config-label">
-                    QUESTION / ACTIVITY TYPE
+                    <Sparkles size={12} style={{ verticalAlign: "middle", marginRight: "5px", color: "#7C3AED" }} />
+                    QUESTION TYPE
                 </span>
 
-                <div className="activity-types">
+                <div className="activity-types creative-type-grid">
                     {activityTypes.map((type) => {
-                        const Icon = icons[type.icon] || CircleHelp;
+                        const Icon = icons[type.icon];
                         const active = settings.activityType === type.id;
 
                         return (
                             <button
                                 type="button"
                                 key={type.id}
-                                className={`activity-type ${active ? "active" : ""}`}
+                                className={`activity-type creative-type-tile ${active ? "active" : ""}`}
+                                style={{ "--type-color": type.color || "#6D28D9" }}
                                 onClick={() => onSettingChange("activityType", type.id)}
                             >
-                                <Icon size={16} />
-                                <span style={{ textAlign: "center", lineHeight: 1.25 }}>
-                                    {type.label}
+                                <span className="creative-type-icon-wrap">
+                                    <Icon size={16} />
                                 </span>
+                                <span>{type.shortLabel || type.label}</span>
                             </button>
                         );
                     })}
                 </div>
             </div>
 
-            <div className="activity-slider-group" style={{ marginBottom: "18px" }}>
-                <div className="activity-slider-heading">
-                    <span>DIFFICULTY LEVEL</span>
-                    <strong>{settings.difficulty.toUpperCase()}</strong>
+            <div className="activity-config-group" style={{ marginBottom: "14px" }}>
+                <span className="activity-config-label">
+                    DIFFICULTY
+                </span>
+
+                <div className="difficulty-pill-group">
+                    {difficultyLevels.map((level) => {
+                        const active = settings.difficulty === level;
+                        return (
+                            <button
+                                type="button"
+                                key={level}
+                                className={`difficulty-pill diff-${level.toLowerCase()} ${active ? "active" : ""}`}
+                                onClick={() => onSettingChange("difficulty", level)}
+                            >
+                                {level}
+                            </button>
+                        );
+                    })}
                 </div>
-
-                <input
-                    type="range"
-                    min="0"
-                    max="2"
-                    step="1"
-                    value={difficultyIndex}
-                    onChange={(event) =>
-                        onSettingChange(
-                            "difficulty",
-                            difficultyLevels[Number(event.target.value)]
-                        )
-                    }
-                />
-            </div>
-
-            <div className="activity-slider-group" style={{ marginBottom: "20px" }}>
-                <div className="activity-slider-heading">
-                    <span>NUMBER OF QUESTIONS</span>
-                    <strong>{settings.questionCount || 5}</strong>
-                </div>
-
-                <input
-                    type="range"
-                    min="3"
-                    max="10"
-                    step="1"
-                    value={settings.questionCount || 5}
-                    onChange={(event) =>
-                        onSettingChange("questionCount", Number(event.target.value))
-                    }
-                />
             </div>
 
             <button
                 type="button"
-                onClick={onGenerate}
-                disabled={isGenerating}
-                style={{
-                    width: "100%",
-                    minHeight: "44px",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "8px",
-                    border: "none",
-                    borderRadius: "7px",
-                    background: isGenerating ? "#9D8BB8" : "linear-gradient(135deg, #5B21B6 0%, #7C3AED 100%)",
-                    color: "#FFFFFF",
-                    fontFamily: "inherit",
-                    fontSize: "12px",
-                    fontWeight: 700,
-                    cursor: isGenerating ? "wait" : "pointer",
-                    boxShadow: "0 6px 14px rgba(109, 40, 217, 0.28)"
-                }}
+                className="creative-collapse-toggle"
+                onClick={() => setShowCustomDetails((v) => !v)}
             >
-                <Sparkles size={15} />
-                {isGenerating
-                    ? "Generating Multi-Agent Questions..."
-                    : "Generate with Multi-Agent AI"}
+                <span>Custom Title & Note (Optional)</span>
+                <ChevronDown
+                    size={14}
+                    style={{
+                        transform: showCustomDetails ? "rotate(180deg)" : "none",
+                        transition: "transform 0.15s ease"
+                    }}
+                />
             </button>
+
+            {showCustomDetails && (
+                <div className="creative-collapse-body">
+                    <input
+                        id="activity-custom-title"
+                        type="text"
+                        maxLength={150}
+                        className="activity-config-input"
+                        value={settings.title || ""}
+                        onChange={(event) => onSettingChange("title", event.target.value)}
+                        placeholder="Custom activity title..."
+                    />
+                    <textarea
+                        id="activity-custom-description"
+                        rows={2}
+                        maxLength={900}
+                        className="activity-config-textarea"
+                        value={settings.description || ""}
+                        onChange={(event) => onSettingChange("description", event.target.value)}
+                        placeholder="Optional instruction note..."
+                    />
+                </div>
+            )}
+
         </section>
     );
 }

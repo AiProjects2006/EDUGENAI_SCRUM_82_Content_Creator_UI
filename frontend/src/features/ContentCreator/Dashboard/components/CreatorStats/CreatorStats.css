@@ -3,7 +3,8 @@
     border: 1px solid #ECE8FF;
     border-radius: 16px;
     padding: 24px;
-    min-height: 180px;   /* Increase card height */
+    min-height: 180px;
+    /* Increase card height */
     box-shadow: 0 4px 14px rgba(88, 28, 135, 0.06);
     transition: .3s;
     display: flex;
@@ -11,15 +12,15 @@
     justify-content: space-between;
 }
 
-.creator-stat-icon{
-    width:50px;
-    height:50px;
-    border-radius:12px;
-    background:#F3E8FF;
-    color:#6D28D9;
-    display:flex;
-    align-items:center;
-    justify-content:center;
+.creator-stat-icon {
+    width: 50px;
+    height: 50px;
+    border-radius: 12px;
+    background: #F3E8FF;
+    color: #6D28D9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .creator-stat-icon svg {
@@ -27,15 +28,15 @@
     height: 32px;
 }
 
-.creator-stat-value{
-    font-size:26px;
-    font-weight:700;
-    color:#1B1030;
-    margin:18px 0 8px;
+.creator-stat-value {
+    font-size: 26px;
+    font-weight: 700;
+    color: #1B1030;
+    margin: 18px 0 8px;
 }
 
-.creator-stat-title{
-    font-size:18px;
-    font-weight:500;
-    color:#6E5D88;
+.creator-stat-title {
+    font-size: 18px;
+    font-weight: 500;
+    color: #6E5D88;
 }

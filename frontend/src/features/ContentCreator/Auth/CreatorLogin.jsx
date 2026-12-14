@@ -16,8 +16,14 @@ import {
 import { useCreatorAuth } from '../../../context/CreatorAuthContext';
 import './CreatorAuth.css';
 
-const STUDENT_PORTAL_URL = import.meta.env.VITE_STUDENT_PORTAL_URL || 'http://localhost:5173';
-const ADMIN_PORTAL_URL = import.meta.env.VITE_ADMIN_PORTAL_URL || 'http://localhost:5174';
+const STUDENT_PORTAL_URL =
+  import.meta.env.VITE_STUDENT_UI_URL ||
+  import.meta.env.VITE_STUDENT_PORTAL_URL ||
+  'http://localhost:5175';
+const ADMIN_PORTAL_URL =
+  import.meta.env.VITE_ADMIN_UI_URL ||
+  import.meta.env.VITE_ADMIN_PORTAL_URL ||
+  'http://localhost:5173';
 
 export default function CreatorLogin() {
   const navigate = useNavigate();
@@ -224,4 +230,3 @@ export default function CreatorLogin() {
     </div>
   );
 }
-

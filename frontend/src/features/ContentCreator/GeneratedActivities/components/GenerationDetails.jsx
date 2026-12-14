@@ -1,88 +1,80 @@
-import {
-    Sparkles,
-    ChevronRight
-} from "lucide-react";
+import { Sparkles } from "lucide-react";
+import { getStageMeta } from "../../Activities/data/ActivityData.js";
 
-import {
-    activityData,
-    curriculumAlignment
-} from "../data/GeneratedActivitiesData.js";
+function GenerationDetails({ activity, moduleInfo }) {
+    const stageMeta = getStageMeta(activity);
 
-function GenerationDetails() {
     return (
         <section className="generation-details-card">
 
             <div className="details-card-title">
                 <Sparkles size={10} />
-                Generation Details
+                Activity & Stage Details
             </div>
 
             <div className="details-section">
-
                 <span className="details-label">
-                    MODEL USED
+                    COURSE / MODULE
                 </span>
 
                 <strong>
-                    {activityData.model}
+                    {moduleInfo?.courseName
+                        ? `${moduleInfo.courseName} · ${moduleInfo.moduleName}`
+                        : `Module #${activity?.moduleId || "N/A"}`}
                 </strong>
-
             </div>
 
             <div className="details-section">
-
                 <span className="details-label">
-                    GENERATION SOURCE
+                    OCEAN ACTIVITY MAP STAGE
                 </span>
 
-                <div className="generation-source">
-                    <span className="source-stars">
-                        ●●●●
-                    </span>
-
-                    <span>
-                        {activityData.source}
-                    </span>
-                </div>
-
+                <strong>
+                    {stageMeta
+                        ? `${stageMeta.title} (${stageMeta.rewardName})`
+                        : "Auto (By Difficulty & Order)"}
+                </strong>
             </div>
 
             <div className="details-section">
-
                 <span className="details-label">
-                    CURRICULUM ALIGNMENT
+                    ACTIVITY TYPE
                 </span>
 
-                <div className="alignment-list">
-
-                    {curriculumAlignment.map(
-                        (item) => (
-                            <div
-                                className="alignment-item"
-                                key={item}
-                            >
-                                <span>
-                                    ✓
-                                </span>
-
-                                <span>
-                                    {item}
-                                </span>
-                            </div>
-                        )
-                    )}
-
-                </div>
-
+                <strong>
+                    {activity?.activityType || "N/A"}
+                </strong>
             </div>
 
-            <button
-                type="button"
-                className="adjust-prompt-button"
-            >
-                Adjust Generation Prompt
-                <ChevronRight size={10} />
-            </button>
+            <div className="details-section">
+                <span className="details-label">
+                    DIFFICULTY LEVEL
+                </span>
+
+                <strong>
+                    {activity?.difficulty || "N/A"}
+                </strong>
+            </div>
+
+            <div className="details-section">
+                <span className="details-label">
+                    QUESTIONS & TOTAL MARKS
+                </span>
+
+                <strong>
+                    {activity?.questions?.length || 0} Questions · {activity?.totalMarks || 0} Marks
+                </strong>
+            </div>
+
+            <div className="details-section">
+                <span className="details-label">
+                    ACTIVITY STATUS
+                </span>
+
+                <strong>
+                    {activity?.status || "N/A"}
+                </strong>
+            </div>
 
         </section>
     );
