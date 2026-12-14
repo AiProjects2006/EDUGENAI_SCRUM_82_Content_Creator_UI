@@ -1,346 +1,180 @@
-import { useState, useEffect, useMemo } from "react";
 import BackofficeLayout from "../../../components/layout/BackofficeLayout.jsx";
-import CreatorSidebar from "../../../components/layout/Sidebar/CreatorSidebar.jsx";
+import { useState, useEffect, useMemo } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight, CheckCircle2, AlertCircle, Compass, Trophy } from "lucide-react";
 
 import SourceMaterials from "./components/SourceMaterials.jsx";
 import ActivityConfiguration from "./components/ActivityConfiguration.jsx";
 import ActivityPreview from "./components/ActivityPreview.jsx";
 
 import {
-    fallbackCourses,
+    activityTypes,
+    activityMapStages,
     defaultGeneratorSettings
 } from "./data/ActivityData.js";
 
-import {
-    fetchCoursesFromBackoffice,
-    generateActivityInBackoffice,
-    createActivityInBackoffice
-} from "../../../services/backofficeService.js";
-import { fetchAllModules } from "../../../services/moduleService.js";
-import { fetchSlidesByModule, getStoredSlides } from "../../../services/slideService.js";
-
 import "./Activities.css";
+import CreatorSidebar from "../../../components/layout/Sidebar/CreatorSidebar.jsx";
 
-function mapGeneratedQuestionToEditor(q, idx, activityType) {
-    const rawOpts = Array.isArray(q.options) ? q.options : [];
-    const correctAns = q.correctAnswer || q.expectedAnswer || "";
-    const options = rawOpts.map((opt, oIdx) => {
-        const text = typeof opt === "string" ? opt : opt.optionText || opt.text || "";
-        const isCorrect =
-            typeof opt === "object" && typeof opt.correct === "boolean"
-                ? opt.correct
-                : correctAns
-                  ? text.trim().toLowerCase() === String(correctAns).trim().toLowerCase()
-                  : oIdx === 0;
-        return {
-            id: oIdx + 1,
-            text,
-            correct: isCorrect
-        };
-    });
+import { getActivities, createActivity } from "../../../services/activityApi";
+import { fetchCoursesFromBackoffice, getStoredLocalCourses } from "../../../services/backofficeService";
+import { fetchAllModules, getStoredModules } from "../../../services/moduleService";
 
-    if (options.length > 0 && !options.some((o) => o.correct)) {
-        options[0].correct = true;
+const normalizeGradeLevel = (rawGrade) => {
+    if (!rawGrade) return "GRADE_3";
+    const str = String(rawGrade).trim().toUpperCase().replace(/[\s-]+/g, "_");
+    if (/^GRADE_\d+$/.test(str)) return str;
+    const match = str.match(/(\d+)/);
+    if (match) {
+        const num = Math.max(1, Math.min(11, Number(match[1])));
+        return `GRADE_${num}`;
     }
+    return "GRADE_3";
+};
 
-    return {
-        id: Date.now() + idx,
-        activityType: q.activityType || activityType,
-        question: q.questionText || q.question || `Question ${idx + 1}`,
-        options,
-        correctAnswer: correctAns || options.find((o) => o.correct)?.text || "",
-        expectedAnswer: q.expectedAnswer || correctAns || "",
-        scenario: q.scenario || "",
-        passage: q.passage || "",
-        keywords: Array.isArray(q.keywords) ? q.keywords : [],
-        solutionSteps: Array.isArray(q.solutionSteps) ? q.solutionSteps : [],
-        leftItems: Array.isArray(q.leftItems) ? q.leftItems : null,
-        rightItems: Array.isArray(q.rightItems) ? q.rightItems : null,
-        matchingAnswers: q.matchingAnswers || q.answers || null,
-        categories: Array.isArray(q.categories) ? q.categories : null,
-        items: Array.isArray(q.items) ? q.items : null,
-        itemsToOrder: Array.isArray(q.itemsToOrder) ? q.itemsToOrder : null,
-        imageUrl: q.imageUrl || null,
-        imageDescription: q.imageDescription || "",
-        correctRegion: q.correctRegion || "",
-        regions: Array.isArray(q.regions) ? q.regions : null,
-        timeLimitSeconds: q.timeLimitSeconds || (activityType === "TIMED_QUIZ" ? 20 : null),
-        points: q.points || 2
-    };
-}
+const normalizeCourseList = (rawList = []) => {
+    if (!Array.isArray(rawList)) return [];
+    return rawList
+        .map((c) => {
+            const id = c?.courseId ?? c?.id;
+            const name = (c?.title || c?.name || "").trim();
+            if (!id || !name) return null;
+            return {
+                id: String(id),
+                courseId: Number(id),
+                name,
+                gradeLevel: c.gradeLevel || c.grade || null
+            };
+        })
+        .filter(Boolean);
+};
 
-function buildLocalFallbackQuestions(activityType, courseName, moduleTitle, count = 5) {
-    const list = [];
-    for (let i = 1; i <= count; i++) {
-        if (activityType === "TRUE_FALSE") {
-            const ans = i % 2 === 1 ? "True" : "False";
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        questionText:
-                            ans === "True"
-                                ? `${moduleTitle} is a core concept covered in ${courseName} (Check ${i}).`
-                                : `${moduleTitle} is completely unrelated to ${courseName} (Check ${i}).`,
-                        options: ["True", "False"],
-                        correctAnswer: ans
-                    },
-                    i,
-                    activityType
-                )
-            );
-        } else if (activityType === "FILL_BLANK") {
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        questionText: `In ${courseName}, studying ${moduleTitle} builds strong ______ for learners.`,
-                        correctAnswer: "foundations"
-                    },
-                    i,
-                    activityType
-                )
-            );
-        } else if (activityType === "MATCHING") {
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        questionText: `Match each ${moduleTitle} term with its meaning:`,
-                        leftItems: [
-                            { id: "L1", text: `${moduleTitle} Core Idea` },
-                            { id: "L2", text: `Practical Example ${i}` },
-                            { id: "L3", text: `${courseName} Skill` }
-                        ],
-                        rightItems: [
-                            { id: "R1", text: `Defines the main principle of ${moduleTitle}` },
-                            { id: "R2", text: `Applies ${moduleTitle} in everyday life` },
-                            { id: "R3", text: `Builds problem-solving in ${courseName}` }
-                        ],
-                        matchingAnswers: { L1: "R1", L2: "R2", L3: "R3" }
-                    },
-                    i,
-                    activityType
-                )
-            );
-        } else if (activityType === "SORTING") {
-            const c1 = `${moduleTitle} Principles`;
-            const c2 = `Practical Examples`;
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        questionText: `Sort these items into the proper category for ${moduleTitle}:`,
-                        categories: [c1, c2],
-                        items: [
-                            { name: `Main Rule #${i}`, category: c1 },
-                            { name: `Key Definition #${i}`, category: c1 },
-                            { name: `Hands-on Observation #${i}`, category: c2 },
-                            { name: `Daily Example #${i}`, category: c2 }
-                        ]
-                    },
-                    i,
-                    activityType
-                )
-            );
-        } else if (activityType === "DRAG_DROP") {
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        questionText: `Arrange the stages of ${moduleTitle} from first to last:`,
-                        itemsToOrder: [
-                            `Introduce the core topic of ${moduleTitle}`,
-                            `Examine key features and examples`,
-                            `Practice applying ${moduleTitle}`,
-                            `Review outcomes in ${courseName}`
-                        ]
-                    },
-                    i,
-                    activityType
-                )
-            );
-        } else if (activityType === "HOTSPOT") {
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        questionText: `Click the hotspot marking the Primary Zone in ${moduleTitle}:`,
-                        imageDescription: `${moduleTitle} Concept Diagram`,
-                        correctRegion: `Primary ${moduleTitle} Zone`,
-                        regions: [
-                            { id: "r1", label: "Outer Boundary", x: 24, y: 28, isCorrect: false },
-                            { id: "r2", label: `Primary ${moduleTitle} Zone`, x: 52, y: 54, isCorrect: true },
-                            { id: "r3", label: "Secondary Zone", x: 76, y: 36, isCorrect: false }
-                        ]
-                    },
-                    i,
-                    activityType
-                )
-            );
-        } else if (activityType === "ESSAY") {
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        passage: `${moduleTitle} is a key unit in ${courseName} that helps students connect classroom ideas to the world around them.`,
-                        questionText: `Explain in 2-3 sentences why ${moduleTitle} is important in ${courseName}.`,
-                        expectedAnswer: `${moduleTitle} helps learners understand and apply ${courseName} concepts in daily life.`,
-                        keywords: [moduleTitle.split(" ")[0] || "concept", "apply"]
-                    },
-                    i,
-                    activityType
-                )
-            );
-        } else if (activityType === "SHORT_ANSWER" || activityType === "PROBLEM_SOLVING" || activityType === "CHALLENGE_QUIZ") {
-            const ans = activityType === "PROBLEM_SOLVING" ? String((i + 2) * 5) : "principles";
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        questionText:
-                            activityType === "PROBLEM_SOLVING"
-                                ? `In ${moduleTitle}, if there are ${i + 2} groups of 5 items each, how many items are there altogether?`
-                                : `What key word describes the fundamental rules learned in ${moduleTitle}?`,
-                        correctAnswer: ans,
-                        expectedAnswer: ans,
-                        solutionSteps:
-                            activityType === "PROBLEM_SOLVING"
-                                ? [`Groups = ${i + 2}`, `Items per group = 5`, `${i + 2} × 5 = ${(i + 2) * 5}`]
-                                : []
-                    },
-                    i,
-                    activityType
-                )
-            );
-        } else {
-            const rightOpt = `Core principle of ${moduleTitle} (#${i})`;
-            list.push(
-                mapGeneratedQuestionToEditor(
-                    {
-                        scenario:
-                            activityType === "APPLICATION_BASED"
-                                ? `A student wants to apply ${moduleTitle} during a ${courseName} project.`
-                                : "",
-                        questionText: `Which option accurately describes ${moduleTitle} in ${courseName}?`,
-                        options: [
-                            rightOpt,
-                            `Unrelated concept outside ${courseName}`,
-                            `Incorrect assumption about ${moduleTitle}`,
-                            `Random guess without evidence`
-                        ],
-                        correctAnswer: rightOpt
-                    },
-                    i,
-                    activityType
-                )
-            );
-        }
-    }
-    return list;
-}
+const normalizeModuleList = (rawList = []) => {
+    if (!Array.isArray(rawList)) return [];
+    return rawList
+        .map((m) => {
+            const id = m?.moduleId ?? m?.id;
+            const courseId = m?.courseId;
+            const name = (m?.title || m?.name || "").trim();
+            if (!id || !name) return null;
+            return {
+                id: String(id),
+                moduleId: Number(id),
+                courseId: courseId !== undefined && courseId !== null ? String(courseId) : "",
+                name
+            };
+        })
+        .filter(Boolean);
+};
 
 function Activities() {
-    const [courses, setCourses] = useState([]);
-    const [allModules, setAllModules] = useState([]);
-    const [selectedCourseId, setSelectedCourseId] = useState("");
-    const [selectedModuleId, setSelectedModuleId] = useState("");
+    const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const initialCourseParam = searchParams.get("courseId") || "";
+    const initialModuleParam = searchParams.get("moduleId") || "";
+    const initialStageParam = searchParams.get("stage") || "";
 
-    const [settings, setSettings] = useState(defaultGeneratorSettings);
-    const [files, setFiles] = useState([]);
+    const [courses, setCourses] = useState(() => normalizeCourseList(getStoredLocalCourses()));
+    const [allModules, setAllModules] = useState(() => normalizeModuleList(getStoredModules()));
+    const [selectedCourseId, setSelectedCourseId] = useState(initialCourseParam);
+    const [selectedModuleId, setSelectedModuleId] = useState(initialModuleParam);
+
+    const [settings, setSettings] = useState(() => {
+        if (/^[1-5]$/.test(initialStageParam)) {
+            const foundStage = activityMapStages.find((s) => s.id === initialStageParam);
+            return {
+                ...defaultGeneratorSettings,
+                mapStage: initialStageParam,
+                difficulty: foundStage?.mappedDifficulty || defaultGeneratorSettings.difficulty
+            };
+        }
+        return defaultGeneratorSettings;
+    });
     const [questions, setQuestions] = useState([]);
-    const [isGenerating, setIsGenerating] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
-    const [statusMessage, setStatusMessage] = useState("");
+    const [feedbackBanner, setFeedbackBanner] = useState(null);
 
-    // Load real Courses and Modules created in Backoffice / Course Service
     useEffect(() => {
         let active = true;
-        const loadCoursesAndModules = async () => {
+
+        const syncCatalog = async () => {
             try {
-                const [loadedCourses, loadedMods] = await Promise.all([
-                    fetchCoursesFromBackoffice().catch(() => []),
-                    fetchAllModules().catch(() => [])
+                const [fetchedCourses, fetchedModules] = await Promise.all([
+                    fetchCoursesFromBackoffice().catch(() => getStoredLocalCourses()),
+                    fetchAllModules().catch(() => getStoredModules())
                 ]);
-
                 if (!active) return;
-
-                const validCourses =
-                    Array.isArray(loadedCourses) && loadedCourses.length > 0
-                        ? loadedCourses
-                        : fallbackCourses;
-
-                const validMods =
-                    Array.isArray(loadedMods) && loadedMods.length > 0
-                        ? loadedMods
-                        : fallbackCourses.flatMap((c) =>
-                              (c.modules || []).map((m) => ({
-                                  ...m,
-                                  courseId: c.courseId
-                              }))
-                          );
-
-                setCourses(validCourses);
-                setAllModules(validMods);
-
-                const firstCourse = validCourses[0];
-                const firstCId = firstCourse ? String(firstCourse.courseId ?? firstCourse.id) : "";
-                setSelectedCourseId(firstCId);
-
-                const courseMods = validMods.filter(
-                    (m) => String(m.courseId) === firstCId
-                );
-                const firstMod = courseMods[0] || validMods[0];
-                setSelectedModuleId(firstMod ? String(firstMod.moduleId ?? firstMod.id) : "");
-            } catch (_) {
-                if (active) {
-                    setCourses(fallbackCourses);
-                    const flatMods = fallbackCourses.flatMap((c) =>
-                        c.modules.map((m) => ({ ...m, courseId: c.courseId }))
-                    );
-                    setAllModules(flatMods);
-                    setSelectedCourseId("1");
-                    setSelectedModuleId("1");
-                }
+                setCourses(normalizeCourseList(fetchedCourses));
+                setAllModules(normalizeModuleList(fetchedModules));
+            } catch (err) {
+                console.warn("Could not refresh courses/modules:", err.message);
             }
         };
 
-        loadCoursesAndModules();
+        void syncCatalog();
+
+        const handleSync = () => {
+            void syncCatalog();
+        };
+        window.addEventListener("focus", handleSync);
+        window.addEventListener("storage", handleSync);
+
+        let channel = null;
+        try {
+            if (typeof BroadcastChannel !== "undefined") {
+                channel = new BroadcastChannel("edugenai_channel");
+                channel.onmessage = (event) => {
+                    if (
+                        event.data?.type === "COURSES_UPDATED" ||
+                        event.data?.type === "MODULES_UPDATED"
+                    ) {
+                        handleSync();
+                    }
+                };
+            }
+        } catch (err) {
+            console.debug("BroadcastChannel unavailable:", err.message);
+        }
+
         return () => {
             active = false;
+            window.removeEventListener("focus", handleSync);
+            window.removeEventListener("storage", handleSync);
+            if (channel) channel.close();
         };
     }, []);
 
-    const selectedCourse = useMemo(
-        () =>
-            courses.find(
-                (c) => String(c.courseId ?? c.id) === String(selectedCourseId)
-            ) || courses[0],
-        [courses, selectedCourseId]
+    const effectiveCourseId = useMemo(() => {
+        if (courses.length === 0) return "";
+        return courses.some((c) => c.id === selectedCourseId)
+            ? selectedCourseId
+            : courses[0].id;
+    }, [courses, selectedCourseId]);
+
+    const courseModules = useMemo(
+        () => allModules.filter((m) => String(m.courseId) === String(effectiveCourseId)),
+        [allModules, effectiveCourseId]
     );
 
-    const courseModules = useMemo(() => {
-        if (!selectedCourse) return allModules;
-        const cId = String(selectedCourse.courseId ?? selectedCourse.id);
-        const filtered = allModules.filter((m) => String(m.courseId) === cId);
-        return filtered.length > 0 ? filtered : selectedCourse.modules || [];
-    }, [allModules, selectedCourse]);
+    const effectiveModuleId = useMemo(() => {
+        if (courseModules.length === 0) return "";
+        return courseModules.some((m) => m.id === selectedModuleId)
+            ? selectedModuleId
+            : courseModules[0].id;
+    }, [courseModules, selectedModuleId]);
 
-    const selectedModule = useMemo(
-        () =>
-            courseModules.find(
-                (m) => String(m.moduleId ?? m.id) === String(selectedModuleId)
-            ) || courseModules[0],
-        [courseModules, selectedModuleId]
-    );
+    const selectedCourse = courses.find((course) => course.id === effectiveCourseId) || null;
+    const selectedModule = courseModules.find((mod) => mod.id === effectiveModuleId) || null;
 
     const handleCourseChange = (event) => {
         const nextCourseId = event.target.value;
         setSelectedCourseId(nextCourseId);
-        const modsForCourse = allModules.filter(
-            (m) => String(m.courseId) === String(nextCourseId)
-        );
-        setSelectedModuleId(
-            modsForCourse[0] ? String(modsForCourse[0].moduleId ?? modsForCourse[0].id) : ""
-        );
-        setStatusMessage("");
+        const firstMod = allModules.find((m) => String(m.courseId) === String(nextCourseId));
+        setSelectedModuleId(firstMod ? firstMod.id : "");
     };
 
     const handleModuleChange = (event) => {
         setSelectedModuleId(event.target.value);
-        setStatusMessage("");
     };
 
     const handleSettingChange = (field, value) => {
@@ -348,313 +182,652 @@ function Activities() {
             ...previous,
             [field]: value
         }));
-        setStatusMessage("");
+        if (field === "activityType" && value !== settings.activityType) {
+            setQuestions((current) =>
+                current.map((existingQ) =>
+                    createQuestion(value, existingQ)
+                )
+            );
+        }
     };
 
-    const handleGenerateActivity = async () => {
-        setIsGenerating(true);
-        setStatusMessage("");
-
-        const courseName = selectedCourse?.title || selectedCourse?.name || "General Course";
-        const subjectName = selectedCourse?.subject || courseName;
-        const modIdNum = Number(selectedModule?.moduleId ?? selectedModule?.id) || 1;
-        const cIdNum = Number(selectedCourse?.courseId ?? selectedCourse?.id) || 1;
-        const modTitle = selectedModule?.title || selectedModule?.name || "Module Overview";
-        const count = Number(settings.questionCount) || 5;
-
-        // Gather slide content + plain-text file content for grounding
-        let lessonContent = "";
-        try {
-            const slides = await fetchSlidesByModule(modIdNum).catch(() =>
-                getStoredSlides().filter((s) => Number(s.moduleId) === modIdNum)
-            );
-            if (Array.isArray(slides) && slides.length > 0) {
-                lessonContent = slides
-                    .map((s) => `${s.title || ""}: ${s.content || ""}`)
-                    .join("\n\n");
-            }
-            for (const f of files) {
-                if (f.name?.match(/\.(txt|md)$/i)) {
-                    const txt = await f.text().catch(() => "");
-                    if (txt) lessonContent += `\n\n${txt}`;
-                }
-            }
-        } catch (_) {}
-
-        const payload = {
-            moduleId: modIdNum,
-            courseId: cIdNum,
-            gradeLevel: selectedCourse?.grade || selectedCourse?.gradeLevel || "Grade 5",
-            subject: subjectName,
-            topic: modTitle,
-            activityType: settings.activityType,
-            difficultyLevel: settings.difficulty.toUpperCase(),
-            questionCount: count,
-            ...(lessonContent ? { lessonContent: lessonContent.slice(0, 6000) } : {}),
-            saveToModule: false
+    const createQuestion = (activityType = "mcq", existing = null) => {
+        const baseQuestion = {
+            id: existing?.id ?? (Date.now() + Math.floor(Math.random() * 10000)),
+            question: existing?.question || "",
+            points: existing?.points ?? 2
         };
 
-        let generated = null;
-        try {
-            const data = await generateActivityInBackoffice(payload);
-            if (data && Array.isArray(data.questions) && data.questions.length > 0) {
-                generated = data.questions.map((q, idx) =>
-                    mapGeneratedQuestionToEditor(q, idx, settings.activityType)
-                );
-            }
-        } catch (err) {
-            console.warn("Backoffice AI Activity generation fallback:", err.message);
+        if (activityType === "fill-blanks") {
+            return {
+                ...baseQuestion,
+                fillBlanks: [
+                    {
+                        correctAnswer: existing?.fillBlanks?.[0]?.correctAnswer || ""
+                    }
+                ]
+            };
         }
 
-        if (!generated || generated.length === 0) {
-            generated = buildLocalFallbackQuestions(
-                settings.activityType,
-                courseName,
-                modTitle,
-                count
-            );
+        if (activityType === "true-false") {
+            return {
+                ...baseQuestion,
+                options: [
+                    { id: 1, text: "True", correct: true },
+                    { id: 2, text: "False", correct: false }
+                ]
+            };
         }
 
-        setQuestions(generated);
-        setIsGenerating(false);
-    };
+        if (["short-answer", "problem-solving", "application-based"].includes(activityType)) {
+            return {
+                ...baseQuestion,
+                essay: {
+                    minWordCount: activityType === "short-answer" ? 5 : 40,
+                    maxWordCount: activityType === "short-answer" ? 100 : 400,
+                    gradingRubric: existing?.essay?.gradingRubric || ""
+                }
+            };
+        }
 
-    const createQuestion = () => {
-        const isChoice = ["MCQ", "QUIZ", "TRUE_FALSE", "POLL", "TIMED_QUIZ", "APPLICATION_BASED"].includes(
-            settings.activityType
-        );
-        return {
-            id: Date.now(),
-            activityType: settings.activityType,
-            question: "",
-            correctAnswer: "",
-            expectedAnswer: "",
-            options: isChoice
-                ? settings.activityType === "TRUE_FALSE"
-                    ? [
-                          { id: 1, text: "True", correct: true },
-                          { id: 2, text: "False", correct: false }
-                      ]
+        if (activityType === "matching") {
+            return {
+                ...baseQuestion,
+                matchingPairs: existing?.matchingPairs?.length >= 2
+                    ? existing.matchingPairs
                     : [
-                          { id: 1, text: "", correct: true },
-                          { id: 2, text: "", correct: false },
-                          { id: 3, text: "", correct: false },
-                          { id: 4, text: "", correct: false }
-                      ]
-                : []
+                        { id: 1, leftItem: "", rightItem: "" },
+                        { id: 2, leftItem: "", rightItem: "" }
+                    ]
+            };
+        }
+
+        if (activityType === "sorting") {
+            return {
+                ...baseQuestion,
+                sortingItems: existing?.sortingItems?.length >= 2
+                    ? existing.sortingItems
+                    : [
+                        { id: 1, itemText: "", correctOrder: 1 },
+                        { id: 2, itemText: "", correctOrder: 2 }
+                    ]
+            };
+        }
+
+        if (activityType === "drag-drop") {
+            return {
+                ...baseQuestion,
+                dragItems: [
+                    { id: 1, itemText: "", imageUrl: null },
+                    { id: 2, itemText: "", imageUrl: null }
+                ],
+                dropZones: [
+                    { id: 1, zoneLabel: "" },
+                    { id: 2, zoneLabel: "" }
+                ],
+                dragMappings: [
+                    { dragItemIndex: 1, dropZoneIndex: 1 },
+                    { dragItemIndex: 2, dropZoneIndex: 2 }
+                ]
+            };
+        }
+
+        if (activityType === "poll") {
+            return {
+                ...baseQuestion,
+                options: [
+                    { id: 1, text: "", correct: false },
+                    { id: 2, text: "", correct: false }
+                ]
+            };
+        }
+
+        if (activityType === "hotspot") {
+            return {
+                ...baseQuestion,
+                imageUrl: "",
+                hotspotRegions: [
+                    {
+                        id: 1,
+                        xCoordinate: 35,
+                        yCoordinate: 35,
+                        width: 30,
+                        height: 30
+                    }
+                ]
+            };
+        }
+
+        return {
+            ...baseQuestion,
+            options: [
+                { id: 1, text: "", correct: true },
+                { id: 2, text: "", correct: false },
+                { id: 3, text: "", correct: false },
+                { id: 4, text: "", correct: false }
+            ]
         };
     };
 
     const handleAddQuestion = () => {
-        setQuestions((current) => [...current, createQuestion()]);
+        if (!["mcq", "fill-blanks", "true-false", "matching", "sorting", "drag-drop", "poll", "short-answer", "hotspot", "problem-solving", "application-based"].includes(settings.activityType)) {
+            alert("This activity type is not supported yet.");
+            return;
+        }
+
+        setQuestions((current) => [
+            ...current,
+            createQuestion(settings.activityType)
+        ]);
     };
 
-    const handleUpdateQuestion = (questionId, field, value) => {
+    const handleUpdateQuestion = (
+        questionId,
+        field,
+        value
+    ) => {
         setQuestions((current) =>
             current.map((question) =>
-                question.id === questionId ? { ...question, [field]: value } : question
+                question.id === questionId
+                    ? {
+                        ...question,
+                        [field]: value
+                    }
+                    : question
             )
         );
     };
 
-    const handleUpdateOption = (questionId, optionId, value) => {
+    const handleUpdateOption = (
+        questionId,
+        optionId,
+        value
+    ) => {
         setQuestions((current) =>
             current.map((question) => {
-                if (question.id !== questionId) return question;
-                const updatedOptions = (question.options || []).map((option) =>
-                    option.id === optionId ? { ...option, text: value } : option
-                );
-                const correctText = updatedOptions.find((o) => o.correct)?.text || question.correctAnswer;
+                if (question.id !== questionId) {
+                    return question;
+                }
+
                 return {
                     ...question,
-                    options: updatedOptions,
-                    correctAnswer: correctText
+                    options: question.options.map(
+                        (option) =>
+                            option.id === optionId
+                                ? {
+                                    ...option,
+                                    text: value
+                                }
+                                : option
+                    )
                 };
             })
         );
     };
 
-    const handleSetCorrectAnswer = (questionId, optionId) => {
+    const handleSetCorrectAnswer = (
+        questionId,
+        optionId
+    ) => {
         setQuestions((current) =>
             current.map((question) => {
-                if (question.id !== questionId) return question;
-                const updatedOptions = (question.options || []).map((option) => ({
-                    ...option,
-                    correct: option.id === optionId
-                }));
+                if (question.id !== questionId) {
+                    return question;
+                }
+
                 return {
                     ...question,
-                    options: updatedOptions,
-                    correctAnswer: updatedOptions.find((o) => o.correct)?.text || ""
+                    options: question.options.map(
+                        (option) => ({
+                            ...option,
+                            correct:
+                                option.id === optionId
+                        })
+                    )
                 };
             })
         );
     };
 
     const handleDeleteQuestion = (questionId) => {
-        setQuestions((current) => current.filter((q) => q.id !== questionId));
-    };
-
-    const handleSaveActivity = async () => {
-        if (!questions.length) return;
-        setIsSaving(true);
-        setStatusMessage("");
-
-        const courseName = selectedCourse?.title || selectedCourse?.name || "Course";
-        const modIdNum = Number(selectedModule?.moduleId ?? selectedModule?.id) || 1;
-        const cIdNum = Number(selectedCourse?.courseId ?? selectedCourse?.id) || 1;
-        const modTitle = selectedModule?.title || selectedModule?.name || "Module Overview";
-        const actTitle = `${modTitle} — ${settings.activityType.replace(/_/g, " ")}`;
-
-        const createPayload = {
-            moduleId: modIdNum,
-            gradeLevel: selectedCourse?.grade || selectedCourse?.gradeLevel || "Grade 5",
-            displayOrder: 1,
-            title: actTitle,
-            description: `Generated ${settings.activityType} activity for ${courseName} (${modTitle})`,
-            activityType: settings.activityType,
-            difficulty: settings.difficulty.toUpperCase(),
-            status: "PUBLISHED",
-            timeLimitMinutes: settings.activityType === "TIMED_QUIZ" ? 5 : 15,
-            totalMarks: questions.length * 2,
-            questions: questions.map((q, idx) => {
-                const correctOpt = (q.options || []).find((o) => o.correct)?.text;
-                const resolvedCorrect = correctOpt || q.correctAnswer || q.expectedAnswer || "Completed";
-                return {
-                    questionText: q.question || `Question ${idx + 1}`,
-                    points: q.points || 2,
-                    displayOrder: idx + 1,
-                    orderIndex: idx + 1,
-                    correctAnswer: resolvedCorrect,
-                    passage: q.passage || null,
-                    imageUrl: q.imageUrl || null,
-                    timeLimitSeconds: q.timeLimitSeconds || null,
-                    options:
-                        Array.isArray(q.options) && q.options.length > 0
-                            ? q.options.map((o) => ({
-                                  optionText: o.text,
-                                  correct: Boolean(o.correct)
-                              }))
-                            : null,
-                    categories: q.categories || null,
-                    items: q.items || null,
-                    itemsToOrder: q.itemsToOrder || null,
-                    metadataJson: JSON.stringify({
-                        activityType: q.activityType || settings.activityType,
-                        scenario: q.scenario || null,
-                        expectedAnswer: q.expectedAnswer || resolvedCorrect,
-                        keywords: q.keywords || [],
-                        solutionSteps: q.solutionSteps || [],
-                        leftItems: q.leftItems || null,
-                        rightItems: q.rightItems || null,
-                        matchingAnswers: q.matchingAnswers || null,
-                        categories: q.categories || null,
-                        items: q.items || null,
-                        itemsToOrder: q.itemsToOrder || null,
-                        imageUrl: q.imageUrl || null,
-                        imageDescription: q.imageDescription || null,
-                        correctRegion: q.correctRegion || null,
-                        regions: q.regions || null,
-                        passage: q.passage || null
-                    })
-                };
-            })
-        };
-
-        let persistedId = null;
-        try {
-            const created = await createActivityInBackoffice(createPayload);
-            persistedId = created?.activityId || created?.id || null;
-        } catch (err) {
-            console.warn("Backoffice save activity fallback to local storage:", err.message);
-        }
-
-        // Also store in localStorage & broadcast for instant same-browser sync
-        try {
-            const localRecord = {
-                id: persistedId || `pub-${Date.now()}`,
-                activityId: persistedId,
-                courseId: cIdNum,
-                courseTitle: courseName,
-                moduleId: modIdNum,
-                moduleTitle: modTitle,
-                title: actTitle,
-                activityType: settings.activityType,
-                difficulty: settings.difficulty.toUpperCase(),
-                questions: questions.map((q) => ({
-                    ...q,
-                    options: Array.isArray(q.options) ? q.options.map((o) => o.text) : []
-                })),
-                createdAt: new Date().toISOString()
-            };
-
-            const existing = JSON.parse(localStorage.getItem("published_activities") || "[]");
-            const list = Array.isArray(existing) ? existing : [];
-            list.unshift(localRecord);
-            localStorage.setItem("published_activities", JSON.stringify(list));
-
-            if (typeof BroadcastChannel !== "undefined") {
-                const ch = new BroadcastChannel("edugenai_channel");
-                ch.postMessage({
-                    type: "ACTIVITY_PUBLISHED",
-                    moduleId: modIdNum,
-                    courseId: cIdNum
-                });
-                ch.close();
-            }
-        } catch (_) {}
-
-        setIsSaving(false);
-        setStatusMessage(
-            `Published "${actTitle}" to ${courseName} • ${modTitle}! Students can now play this question type inside that Course & Module.`
+        setQuestions((current) =>
+            current.filter(
+                (question) =>
+                    question.id !== questionId
+            )
         );
     };
 
+    const mapQuestionsForApi = (questionList, activityType) => {
+        return questionList.map((question, index) => ({
+            questionText: question.question.trim(),
+            instructions: null,
+            imageUrl: activityType === "hotspot"
+                ? (question.imageUrl?.trim() || null)
+                : null,
+            points: Math.max(1, Number(question.points) || 1),
+            displayOrder: index + 1,
+
+            options: ["mcq", "true-false", "poll"].includes(activityType)
+                ? (question.options || []).map((option, optionIndex) => ({
+                    optionText: option.text.trim(),
+                    correct: Boolean(option.correct),
+                    displayOrder: optionIndex + 1
+                }))
+                : [],
+
+            fillBlanks:
+                activityType === "fill-blanks"
+                    ? (question.fillBlanks || []).map((blank, blankIndex) => ({
+                        correctAnswer: (blank.correctAnswer || "").trim(),
+                        blankIndex: blankIndex
+                    }))
+                    : [],
+
+            matchingPairs: activityType === "matching"
+                ? (question.matchingPairs || []).map((pair, pairIdx) => ({
+                    leftItem: (pair.leftItem || "").trim(),
+                    rightItem: (pair.rightItem || "").trim(),
+                    displayOrder: pairIdx + 1
+                }))
+                : [],
+
+            sortingItems: activityType === "sorting"
+                ? (question.sortingItems || []).map((item, itemIdx) => ({
+                    itemText: (item.itemText || "").trim(),
+                    correctOrder: itemIdx + 1
+                }))
+                : [],
+
+            dragItems: activityType === "drag-drop"
+                ? (question.dragItems || []).map((item) => ({
+                    itemText: (item.itemText || "").trim(),
+                    imageUrl: item.imageUrl || null
+                }))
+                : [],
+
+            dropZones: activityType === "drag-drop"
+                ? (question.dropZones || []).map((zone) => ({
+                    zoneLabel: (zone.zoneLabel || "").trim()
+                }))
+                : [],
+
+            dragMappings: activityType === "drag-drop"
+                ? (question.dragItems || []).map((_, pairIdx) => ({
+                    dragItemIndex: pairIdx + 1,
+                    dropZoneIndex: pairIdx + 1
+                }))
+                : [],
+
+            hotspotRegions: activityType === "hotspot"
+                ? (question.hotspotRegions || []).map((region) => ({
+                    xCoordinate: Number(region.xCoordinate ?? 0),
+                    yCoordinate: Number(region.yCoordinate ?? 0),
+                    width: Math.max(5, Number(region.width ?? 25)),
+                    height: Math.max(5, Number(region.height ?? 25))
+                }))
+                : [],
+
+            essay: ["short-answer", "problem-solving", "application-based"]
+                .includes(activityType)
+                ? {
+                    minWordCount: question.essay?.minWordCount ?? null,
+                    maxWordCount: question.essay?.maxWordCount ?? null,
+                    gradingRubric: question.essay?.gradingRubric?.trim() || null
+                }
+                : null,
+        }));
+    };
+
+    const activityTypeMap = {
+        mcq: "MCQ",
+        "fill-blanks": "FILL_BLANK",
+        "true-false": "TRUE_FALSE",
+        matching: "MATCHING",
+        sorting: "SORTING",
+        "drag-drop": "DRAG_DROP",
+        poll: "POLL",
+        "short-answer": "SHORT_ANSWER",
+        hotspot: "HOTSPOT",
+        "problem-solving": "PROBLEM_SOLVING",
+        "application-based": "APPLICATION_BASED",
+    };
+
+    const validateQuestionsForSave = (questionList, activityType) => {
+        for (let i = 0; i < questionList.length; i += 1) {
+            const q = questionList[i];
+            const label = `Question ${i + 1}`;
+            if (!q.question?.trim()) {
+                return `${label}: Please enter the question prompt.`;
+            }
+
+            if (activityType === "mcq") {
+                const opts = q.options || [];
+                if (opts.length < 2 || opts.some((o) => !o.text?.trim())) {
+                    return `${label}: Please fill in all answer options (at least 2).`;
+                }
+                if (opts.filter((o) => o.correct).length < 1) {
+                    return `${label}: Please click a letter button to select at least one correct answer.`;
+                }
+            } else if (activityType === "poll") {
+                const opts = q.options || [];
+                if (opts.length < 2 || opts.some((o) => !o.text?.trim())) {
+                    return `${label}: Please fill in at least 2 poll options.`;
+                }
+            } else if (activityType === "true-false") {
+                const opts = q.options || [];
+                if (opts.length !== 2 || opts.filter((o) => o.correct).length !== 1) {
+                    return `${label}: Please choose True or False as the correct answer.`;
+                }
+            } else if (activityType === "fill-blanks") {
+                if (!q.fillBlanks?.[0]?.correctAnswer?.trim()) {
+                    return `${label}: Please provide the correct fill-in-the-blank answer.`;
+                }
+            } else if (["short-answer", "problem-solving", "application-based"].includes(activityType)) {
+                if (!q.essay?.gradingRubric?.trim()) {
+                    return `${label}: Please enter the expected answer / grading rubric.`;
+                }
+                if (
+                    q.essay?.minWordCount &&
+                    q.essay?.maxWordCount &&
+                    Number(q.essay.minWordCount) > Number(q.essay.maxWordCount)
+                ) {
+                    return `${label}: Minimum word count cannot exceed maximum word count.`;
+                }
+            } else if (activityType === "matching") {
+                const pairs = q.matchingPairs || [];
+                if (pairs.length < 2 || pairs.some((p) => !p.leftItem?.trim() || !p.rightItem?.trim())) {
+                    return `${label}: Please fill in both sides for at least 2 matching pairs.`;
+                }
+            } else if (activityType === "sorting") {
+                const items = q.sortingItems || [];
+                if (items.length < 2 || items.some((it) => !it.itemText?.trim())) {
+                    return `${label}: Please fill in at least 2 sequence steps in correct order.`;
+                }
+            } else if (activityType === "drag-drop") {
+                const dragItems = q.dragItems || [];
+                const dropZones = q.dropZones || [];
+                if (
+                    dragItems.length < 2 ||
+                    dragItems.some((d, idx) => !d.itemText?.trim() || !dropZones[idx]?.zoneLabel?.trim())
+                ) {
+                    return `${label}: Please fill in at least 2 drag items and drop zones.`;
+                }
+            } else if (activityType === "hotspot") {
+                const regions = q.hotspotRegions || [];
+                if (!q.imageUrl?.trim()) {
+                    return `${label}: Please enter a valid diagram image URL.`;
+                }
+                if (
+                    regions.length === 0 ||
+                    regions.some((r) => !(Number(r.width) > 0) || !(Number(r.height) > 0))
+                ) {
+                    return `${label}: Please define at least one hotspot answer region with positive width and height.`;
+                }
+            }
+        }
+        return null;
+    };
+
+    const handleSaveActivity = async (targetStatus = "PUBLISHED") => {
+        if (isSaving) return;
+        setFeedbackBanner(null);
+
+        try {
+            if (questions.length === 0) {
+                setFeedbackBanner({
+                    type: "error",
+                    text: "Please add at least one question and answer before saving."
+                });
+                return;
+            }
+
+            const moduleId = Number(selectedModule?.moduleId || effectiveModuleId);
+
+            if (!Number.isSafeInteger(moduleId) || moduleId <= 0) {
+                setFeedbackBanner({
+                    type: "error",
+                    text: "Please select a valid Course and Module first."
+                });
+                return;
+            }
+
+            if (!activityTypeMap[settings.activityType]) {
+                setFeedbackBanner({
+                    type: "error",
+                    text: "This activity type is not supported."
+                });
+                return;
+            }
+
+            const validationError = validateQuestionsForSave(questions, settings.activityType);
+            if (validationError) {
+                setFeedbackBanner({
+                    type: "error",
+                    text: validationError
+                });
+                return;
+            }
+
+            setIsSaving(true);
+
+            // Compute next displayOrder automatically for this module
+            let nextDisplayOrder = 1;
+            try {
+                const existingResp = await getActivities(moduleId);
+                const existingList = Array.isArray(existingResp?.data) ? existingResp.data : [];
+                const maxOrder = existingList.reduce(
+                    (max, act) => Math.max(max, Number(act?.displayOrder || 0)),
+                    0
+                );
+                nextDisplayOrder = maxOrder + 1;
+            } catch (err) {
+                console.debug("Could not determine existing displayOrder, defaulting to 1:", err.message);
+                nextDisplayOrder = 1;
+            }
+
+            const chosenStage =
+                settings.mapStage && settings.mapStage !== "auto"
+                    ? Number(settings.mapStage)
+                    : null;
+            const selectedTypeMeta = activityTypes.find((t) => t.id === settings.activityType);
+            const typeLabel = selectedTypeMeta?.label || settings.activityType.toUpperCase();
+            const defaultTitle = chosenStage
+                ? `${selectedModule?.name || "Module"} - Stage ${chosenStage}: ${typeLabel}`
+                : `${selectedModule?.name || "Module"} - ${typeLabel}`;
+            const finalTitle = (settings.title?.trim() || defaultTitle).slice(0, 150);
+
+            const stagePrefix = chosenStage ? `[Stage ${chosenStage}] ` : "";
+            const fullDescription = `${stagePrefix}${(settings.description || "").trim()}`.trim().slice(0, 1000);
+
+            const payload = {
+                moduleId: moduleId,
+                gradeLevel: normalizeGradeLevel(selectedCourse?.gradeLevel || settings.gradeLevel),
+                displayOrder: nextDisplayOrder,
+                stageNumber: chosenStage,
+                title: finalTitle,
+                description: fullDescription,
+                activityType: activityTypeMap[settings.activityType] || "MCQ",
+                difficulty: settings.difficulty.toUpperCase(),
+                timeLimitMinutes: null,
+                status: targetStatus,
+                questions: mapQuestionsForApi(questions, settings.activityType)
+            };
+
+            const response = await createActivity(payload);
+            const savedId = response?.data?.activityId || null;
+
+            try {
+                if (typeof BroadcastChannel !== "undefined") {
+                    const ch = new BroadcastChannel("edugenai_channel");
+                    ch.postMessage({
+                        type: "ACTIVITY_PUBLISHED",
+                        moduleId,
+                        stageNumber: chosenStage,
+                        status: targetStatus
+                    });
+                    ch.close();
+                }
+            } catch (err) {
+                console.debug("BroadcastChannel notification skipped:", err.message);
+            }
+
+            const stageText = chosenStage ? `Stage ${chosenStage}` : "Auto Stage";
+            setFeedbackBanner({
+                type: "success",
+                activityId: savedId,
+                text:
+                    targetStatus === "PUBLISHED"
+                        ? `"${finalTitle}" published to ${stageText} on the Student Ocean Activity Map!`
+                        : `"${finalTitle}" saved as Draft (${stageText}). You can review and publish it anytime in Activity Manager.`
+            });
+
+            setQuestions([]);
+            setSettings((prev) => ({
+                ...prev,
+                title: "",
+                description: ""
+            }));
+        } catch (error) {
+            console.error(
+                "Failed to save activity:",
+                error.response?.data || error.message
+            );
+            setFeedbackBanner({
+                type: "error",
+                text:
+                    error.response?.data?.message ||
+                    "Failed to save activity. Please check the backend connection and try again."
+            });
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
     return (
-        <BackofficeLayout sidebar={<CreatorSidebar />}>
-            <div className="activity-generator-page">
-                <header className="activity-generator-header">
-                    <div>
-                        <div className="activity-generator-breadcrumb">
-                            ACTIVITIES / MULTI-AGENT GENERATOR
-                        </div>
-                        <h1>Activity Generator</h1>
-                        <p>
-                            Generate Multi-Agent AI questions across different question types and publish them directly into a Course & Module for students.
-                        </p>
+        <BackofficeLayout
+            sidebar={<CreatorSidebar />}
+        >
+            <div className="activity-generator-page creative-studio-page">
+
+                <header className="studio-hero-banner">
+                    <div className="studio-hero-left">
+                        <span className="studio-hero-kicker">
+                            <Compass size={13} /> ACTIVITY STUDIO
+                        </span>
+                        <h1>Create &amp; Publish Activity</h1>
+                    </div>
+
+                    <div className="studio-hero-right">
+                        <SourceMaterials
+                            courses={courses}
+                            selectedCourseId={effectiveCourseId}
+                            modules={courseModules}
+                            selectedModuleId={effectiveModuleId}
+                            onCourseChange={handleCourseChange}
+                            onModuleChange={handleModuleChange}
+                        />
+
+                        <button
+                            type="button"
+                            className="activity-manage-link-btn studio-hero-cta"
+                            onClick={() => navigate("/generated-activities")}
+                        >
+                            Activities Library
+                            <ArrowRight size={14} />
+                        </button>
                     </div>
                 </header>
 
-                <div className="activity-generator-layout">
+                <div className="studio-stage-ribbon" aria-label="Target Ocean Map Stage">
+                    {activityMapStages.map((stage) => {
+                        const isActive = (settings.mapStage || "1") === stage.id;
+                        return (
+                            <button
+                                type="button"
+                                key={stage.id}
+                                className={`studio-stage-stone ${isActive ? "active" : ""}`}
+                                style={{ "--stone-accent": stage.accentColor }}
+                                onClick={() => {
+                                    handleSettingChange("mapStage", stage.id);
+                                    if (stage.mappedDifficulty) {
+                                        handleSettingChange("difficulty", stage.mappedDifficulty);
+                                    }
+                                }}
+                            >
+                                <span className="stone-orb">
+                                    {stage.stageNumber ? `S${stage.stageNumber}` : "✨"}
+                                </span>
+                                <span className="stone-text">
+                                    <strong>{stage.stageNumber ? stage.shortTitle : "Auto Stage"}</strong>
+                                    <small>
+                                        <Trophy size={10} /> {stage.rewardName}
+                                    </small>
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {feedbackBanner && (
+                    <div
+                        className={`activity-feedback-banner ${feedbackBanner.type}`}
+                        role={feedbackBanner.type === "error" ? "alert" : "status"}
+                    >
+                        <div className="activity-feedback-left">
+                            {feedbackBanner.type === "success" ? (
+                                <CheckCircle2 size={18} />
+                            ) : (
+                                <AlertCircle size={18} />
+                            )}
+                            <span>{feedbackBanner.text}</span>
+                        </div>
+                        <div className="activity-feedback-actions">
+                            {feedbackBanner.type === "success" && (
+                                <button
+                                    type="button"
+                                    className="activity-feedback-nav-btn"
+                                    onClick={() =>
+                                        navigate(
+                                            feedbackBanner.activityId
+                                                ? `/generated-activities?activityId=${feedbackBanner.activityId}`
+                                                : "/generated-activities"
+                                        )
+                                    }
+                                >
+                                    Open Library
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className="activity-feedback-close-btn"
+                                onClick={() => setFeedbackBanner(null)}
+                            >
+                                ×
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                <div className="activity-generator-layout creative-studio-grid">
+
                     <aside className="activity-generator-controls">
-                        <SourceMaterials
-                            courses={courses}
-                            selectedCourseId={selectedCourseId}
-                            modules={courseModules}
-                            selectedModuleId={selectedModuleId}
-                            onCourseChange={handleCourseChange}
-                            onModuleChange={handleModuleChange}
-                            files={files}
-                            onFilesChange={setFiles}
-                        />
 
                         <ActivityConfiguration
                             settings={settings}
                             onSettingChange={handleSettingChange}
-                            onGenerate={handleGenerateActivity}
-                            isGenerating={isGenerating}
                         />
+
                     </aside>
 
                     <main className="activity-generator-preview">
+
                         <ActivityPreview
-                            course={selectedCourse?.title || selectedCourse?.name}
-                            lesson={selectedModule?.title || selectedModule?.name}
+                            course={selectedCourse?.name || "Select Course"}
+                            lesson={selectedModule?.name || "Select Module"}
                             settings={settings}
                             questions={questions}
                             isSaving={isSaving}
-                            statusMessage={statusMessage}
-                            onGenerate={handleGenerateActivity}
                             onAddQuestion={handleAddQuestion}
                             onUpdateQuestion={handleUpdateQuestion}
                             onUpdateOption={handleUpdateOption}
@@ -662,8 +835,11 @@ function Activities() {
                             onDeleteQuestion={handleDeleteQuestion}
                             onSaveActivity={handleSaveActivity}
                         />
+
                     </main>
+
                 </div>
+
             </div>
         </BackofficeLayout>
     );

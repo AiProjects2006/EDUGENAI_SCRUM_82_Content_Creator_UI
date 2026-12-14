@@ -1,12 +1,4 @@
-import {
-    Sparkles,
-    Lightbulb,
-    Plus
-} from "lucide-react";
-
-import {
-    assistantSuggestions
-} from "../data/GeneratedActivitiesData.js";
+import { Compass } from "lucide-react";
 
 function AIAssistant() {
     return (
@@ -15,51 +7,19 @@ function AIAssistant() {
             <div className="ai-assistant-title">
 
                 <div className="ai-assistant-icon">
-                    <Sparkles size={10} />
+                    <Compass size={11} />
                 </div>
 
                 <span>
-                    AI ASSISTANT
+                    OCEAN MAP PROCEDURE
                 </span>
 
             </div>
 
             <p className="ai-assistant-intro">
-                The optimized these questions for
-                clarity and balance. Would you like
-                to generate 3 additional high-order
-                questions?
+                Published activities appear directly inside the matching Stage (1–5) on each student&apos;s module Ocean Activity Map.
+                Students unlock the next stage and earn each stage reward badge by scoring 40%+.
             </p>
-
-            <div className="ai-suggestion-list">
-
-                {assistantSuggestions.map(
-                    (suggestion) => (
-                        <button
-                            type="button"
-                            className="ai-suggestion"
-                            key={suggestion}
-                        >
-                            <Lightbulb size={9} />
-
-                            <span>
-                                {suggestion}
-                            </span>
-
-                            <Plus size={8} />
-                        </button>
-                    )
-                )}
-
-            </div>
-
-            <button
-                type="button"
-                className="ai-add-question-button"
-            >
-                <Plus size={10} />
-                Add Question
-            </button>
 
         </section>
     );
