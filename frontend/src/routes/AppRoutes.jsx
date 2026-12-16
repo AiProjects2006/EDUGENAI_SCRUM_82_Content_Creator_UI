@@ -177,12 +177,22 @@ function AppRoutes() {
             />
 
             <Route
-                path="/analytics"
+                path="/analytics-reports"
                 element={
                     <ProtectedRoute>
                         <AnalyticsReports />
                     </ProtectedRoute>
                 }
+            />
+
+            <Route
+                path="/analytics"
+                element={<Navigate to="/analytics-reports" replace />}
+            />
+
+            <Route
+                path="/reports"
+                element={<Navigate to="/analytics-reports" replace />}
             />
 
             <Route
