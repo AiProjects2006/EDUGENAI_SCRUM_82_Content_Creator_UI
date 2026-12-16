@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
   GraduationCap,
@@ -19,7 +19,10 @@ import {
   Briefcase,
   Globe,
   FileText,
-  Clock
+  Upload,
+  FileCheck2,
+  Trash2,
+  X
 } from 'lucide-react';
 import { useCreatorAuth } from '../../../context/CreatorAuthContext';
 import './CreatorAuth.css';
@@ -33,9 +36,32 @@ const ADMIN_PORTAL_URL =
   import.meta.env.VITE_ADMIN_PORTAL_URL ||
   'http://localhost:5173';
 
+const MAX_FILE_BYTES = 3 * 1024 * 1024; // 3 MB per document
+const MAX_TOTAL_BYTES = 8 * 1024 * 1024; // 8 MB combined
+
+const ACCEPTED_DOC_TYPES = '.pdf,.doc,.docx,.png,.jpg,.jpeg';
+
+function formatFileSize(bytes = 0) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error(`Could not read file "${file.name}".`));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function CreatorRegister() {
   const navigate = useNavigate();
   const { register, loading } = useCreatorAuth();
+
+  const cvInputRef = useRef(null);
+  const certInputRef = useRef(null);
 
   const [currentStep, setCurrentStep] = useState(1);
   const [submittedApplication, setSubmittedApplication] = useState(null);
@@ -48,14 +74,16 @@ export default function CreatorRegister() {
     contactNumber: '',
     password: '',
     confirmPassword: '',
-    // Professional educator details
     qualifications: '',
     experienceYears: '3',
-    preferredSubjects: 'Mathematics, Science',
-    skills: 'Curriculum Design, Video Production, Interactive Quizzes',
+    preferredSubjects: '',
+    skills: '',
     portfolioUrl: '',
     bio: ''
   });
+
+  const [documents, setDocuments] = useState([]);
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -67,6 +95,63 @@ export default function CreatorRegister() {
       ...prev,
       [e.target.name]: e.target.value
     }));
+  };
+
+  const handleFileUpload = async (e, category) => {
+    const selectedFiles = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (selectedFiles.length === 0) return;
+
+    setErrorMessage('');
+
+    const existingWithoutReplacedCv =
+      category === 'CV'
+        ? documents.filter((d) => d.category !== 'CV')
+        : documents;
+
+    let runningBytes = existingWithoutReplacedCv.reduce(
+      (sum, d) => sum + (Number(d.size) || 0),
+      0
+    );
+
+    const newDocs = [];
+    for (const file of selectedFiles) {
+      if (file.size > MAX_FILE_BYTES) {
+        setErrorMessage(
+          `"${file.name}" exceeds the 3 MB per-file limit. Please upload a smaller PDF or image.`
+        );
+        return;
+      }
+      if (runningBytes + file.size > MAX_TOTAL_BYTES) {
+        setErrorMessage(
+          'Total uploaded documents exceed 8 MB. Please remove a file or upload smaller copies.'
+        );
+        return;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        runningBytes += file.size;
+        newDocs.push({
+          id: `${category.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          category,
+          label: category === 'CV' ? 'CV / Resume' : 'Qualification Certificate',
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          size: file.size,
+          dataUrl,
+          uploadedAt: new Date().toISOString()
+        });
+      } catch (err) {
+        setErrorMessage(err.message || 'Failed reading uploaded file.');
+        return;
+      }
+    }
+
+    setDocuments([...existingWithoutReplacedCv, ...newDocs]);
+  };
+
+  const handleRemoveDocument = (docId) => {
+    setDocuments((prev) => prev.filter((d) => d.id !== docId));
   };
 
   const handleNextStep = (e) => {
@@ -83,8 +168,8 @@ export default function CreatorRegister() {
       return;
     }
 
-    if (formData.password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters long.');
+    if (formData.password.length < 8) {
+      setErrorMessage('Password must be at least 8 characters long.');
       return;
     }
 
@@ -111,6 +196,13 @@ export default function CreatorRegister() {
       return;
     }
 
+    if (documents.length === 0) {
+      setErrorMessage(
+        'Please upload your CV/Resume or at least one qualification certificate so administrators can verify your credentials.'
+      );
+      return;
+    }
+
     try {
       const result = await register({
         firstName: formData.firstName.trim(),
@@ -124,22 +216,29 @@ export default function CreatorRegister() {
         preferredSubjects: formData.preferredSubjects.trim(),
         skills: formData.skills.trim(),
         portfolioUrl: formData.portfolioUrl.trim(),
-        bio: formData.bio.trim()
+        bio: formData.bio.trim(),
+        verificationDocuments: documents
       });
 
       if (result.isPendingApproval || result.accountStatus === 'PENDING_VERIFICATION') {
         setSubmittedApplication({
-          name: `${formData.firstName} ${formData.lastName}`,
-          email: formData.email,
-          username: formData.username || formData.email.split('@')[0],
-          qualifications: formData.qualifications,
+          name: `${formData.firstName.trim()} ${formData.lastName.trim()}`,
+          email: formData.email.trim().toLowerCase(),
+          username: formData.username.trim() || formData.email.split('@')[0],
+          qualifications: formData.qualifications.trim(),
           experienceYears: formData.experienceYears,
-          subjects: formData.preferredSubjects,
+          subjects: formData.preferredSubjects.trim(),
+          skills: formData.skills.trim(),
+          documents: documents.map((d) => ({
+            name: d.name,
+            label: d.label,
+            size: d.size
+          })),
           date: new Date().toLocaleDateString()
         });
       } else {
         setSuccessMessage(result.message || 'Registration successful! Redirecting to Creator Studio...');
-        setTimeout(() => {
+        window.setTimeout(() => {
           navigate('/creator-dashboard');
         }, 1200);
       }
@@ -147,6 +246,9 @@ export default function CreatorRegister() {
       setErrorMessage(err.message || 'Registration failed. Please check your details and try again.');
     }
   };
+
+  const cvDocument = documents.find((d) => d.category === 'CV');
+  const certificateDocuments = documents.filter((d) => d.category !== 'CV');
 
   // Render Submitted Confirmation Screen
   if (submittedApplication) {
@@ -162,9 +264,9 @@ export default function CreatorRegister() {
               <Sparkles size={14} /> Application Submitted
             </div>
 
-            <h1 className="submitted-title">Application Under Review</h1>
+            <h1 className="submitted-title">Application Sent to Administrators</h1>
             <p className="submitted-desc">
-              Thank you for applying to become an EduGenAI Content Creator. Your professional educator profile has been submitted to the platform administrators for verification.
+              Thank you for applying to become an EduGenAI Content Creator. Your full educator profile and supporting qualification documents have been forwarded to the Admin Portal for verification and approval.
             </p>
 
             <div className="application-summary-box">
@@ -190,34 +292,50 @@ export default function CreatorRegister() {
                 <strong>{submittedApplication.subjects}</strong>
               </div>
               <div className="summary-row">
+                <span>Uploaded Proof Documents:</span>
+                <strong>
+                  {submittedApplication.documents.length} file
+                  {submittedApplication.documents.length === 1 ? '' : 's'} attached
+                </strong>
+              </div>
+              {submittedApplication.documents.length > 0 && (
+                <div className="submitted-docs-pills">
+                  {submittedApplication.documents.map((doc, idx) => (
+                    <span key={`${doc.name}-${idx}`} className="submitted-doc-chip">
+                      <FileCheck2 size={13} />
+                      {doc.label}: {doc.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="summary-row">
                 <span>Date Submitted:</span>
                 <strong>{submittedApplication.date}</strong>
               </div>
             </div>
 
-            {/* Verification Timeline */}
             <div className="review-timeline">
               <div className="timeline-item">
                 <div className="timeline-dot done">✓</div>
                 <div className="timeline-content">
-                  <h4>1. Application Received</h4>
-                  <p>Credentials and professional background received by EduGenAI platform.</p>
+                  <h4>1. Profile &amp; Documents Submitted</h4>
+                  <p>Your qualifications, CV, and certificates are stored securely for Admin review.</p>
                 </div>
               </div>
 
               <div className="timeline-item">
                 <div className="timeline-dot current">2</div>
                 <div className="timeline-content">
-                  <h4>2. Administrator Verification (In Progress)</h4>
-                  <p>Our curriculum administrators verify your qualifications and pedagogical background.</p>
+                  <h4>2. Administrator Approval (Pending)</h4>
+                  <p>Platform administrators review your credentials and approve your creator access.</p>
                 </div>
               </div>
 
               <div className="timeline-item">
                 <div className="timeline-dot upcoming">3</div>
                 <div className="timeline-content">
-                  <h4>3. Account Activation</h4>
-                  <p>Upon approval, your Keycloak identity is activated and you can sign in to Creator Studio.</p>
+                  <h4>3. Creator Studio Access Enabled</h4>
+                  <p>Once approved by an administrator, sign in to start building courses and AI activities.</p>
                 </div>
               </div>
             </div>
@@ -254,7 +372,7 @@ export default function CreatorRegister() {
           </div>
           <h1 className="creator-title">Apply as Content Creator</h1>
           <p className="creator-subtitle">
-            Submit your educator qualifications to create courses, design interactive lessons, and mentor students.
+            Submit your educator qualifications, skills, CV, and certificates for administrator approval.
           </p>
         </div>
 
@@ -270,12 +388,12 @@ export default function CreatorRegister() {
           <div
             className={`stepper-step ${currentStep === 2 ? 'active' : ''}`}
             onClick={() => {
-              if (formData.firstName && formData.email && formData.password) {
+              if (formData.firstName && formData.email && formData.password.length >= 8) {
                 setCurrentStep(2);
               }
             }}
           >
-            <span>2</span> Qualifications & Skills
+            <span>2</span> Qualifications, Skills &amp; Documents
           </div>
         </div>
 
@@ -424,7 +542,7 @@ export default function CreatorRegister() {
                     name="password"
                     type={showPassword ? 'text' : 'password'}
                     className="creator-input"
-                    placeholder="At least 6 characters"
+                    placeholder="At least 8 characters"
                     value={formData.password}
                     onChange={handleChange}
                     autoComplete="new-password"
@@ -474,16 +592,13 @@ export default function CreatorRegister() {
               </div>
             </div>
 
-            <button
-              type="submit"
-              className="btn-creator-primary"
-            >
-              Continue to Qualifications <ArrowRight size={18} />
+            <button type="submit" className="btn-creator-primary">
+              Continue to Qualifications &amp; Documents <ArrowRight size={18} />
             </button>
           </form>
         )}
 
-        {/* STEP 2: Professional Qualifications & Skills */}
+        {/* STEP 2: Professional Qualifications, Skills & Proof Documents */}
         {currentStep === 2 && (
           <form className="creator-form" onSubmit={handleSubmit}>
             <div className="form-grid-2">
@@ -549,7 +664,7 @@ export default function CreatorRegister() {
                   name="preferredSubjects"
                   type="text"
                   className="creator-input"
-                  placeholder="e.g. Mathematics, Physics, Computer Science"
+                  placeholder="e.g. Mathematics, Environmental Studies, ICT"
                   value={formData.preferredSubjects}
                   onChange={handleChange}
                   disabled={loading}
@@ -560,7 +675,7 @@ export default function CreatorRegister() {
 
             <div className="input-field-group">
               <label className="input-label" htmlFor="skills">
-                Key Skills & Specializations
+                Key Skills &amp; Specializations
               </label>
               <div className="input-wrapper">
                 <span className="input-icon-left">
@@ -571,12 +686,135 @@ export default function CreatorRegister() {
                   name="skills"
                   type="text"
                   className="creator-input"
-                  placeholder="e.g. STEM Pedagogy, Video Lectures, Interactive Quizzes"
+                  placeholder="e.g. Curriculum Design, Interactive Quizzes, STEM Pedagogy"
                   value={formData.skills}
                   onChange={handleChange}
                   disabled={loading}
                 />
               </div>
+            </div>
+
+            {/* Supporting Qualification Documents Section */}
+            <div className="doc-upload-section">
+              <div className="doc-upload-header">
+                <div>
+                  <h4>
+                    <FileCheck2 size={16} /> Supporting Qualification Documents *
+                  </h4>
+                  <p>
+                    Upload your CV/Resume and qualification certificates (PDF, DOC, DOCX, PNG, JPG · max 3 MB each). These are sent directly to administrators to approve your account.
+                  </p>
+                </div>
+                <span className="doc-count-pill">
+                  {documents.length} uploaded
+                </span>
+              </div>
+
+              <div className="doc-upload-grid">
+                {/* CV / Resume Uploader */}
+                <div className={`doc-drop-card ${cvDocument ? 'has-files' : ''}`}>
+                  <input
+                    ref={cvInputRef}
+                    type="file"
+                    accept={ACCEPTED_DOC_TYPES}
+                    onChange={(e) => handleFileUpload(e, 'CV')}
+                    style={{ display: 'none' }}
+                    disabled={loading}
+                  />
+                  <div className="doc-drop-icon cv">
+                    <FileText size={20} />
+                  </div>
+                  <div className="doc-drop-copy">
+                    <strong>CV / Resume</strong>
+                    <span>
+                      {cvDocument
+                        ? cvDocument.name
+                        : 'Upload your updated curriculum vitae'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-doc-upload"
+                    onClick={() => cvInputRef.current?.click()}
+                    disabled={loading}
+                  >
+                    <Upload size={14} />
+                    {cvDocument ? 'Replace CV' : 'Upload CV'}
+                  </button>
+                </div>
+
+                {/* Certificates Uploader */}
+                <div className={`doc-drop-card ${certificateDocuments.length > 0 ? 'has-files' : ''}`}>
+                  <input
+                    ref={certInputRef}
+                    type="file"
+                    accept={ACCEPTED_DOC_TYPES}
+                    multiple
+                    onChange={(e) => handleFileUpload(e, 'CERTIFICATE')}
+                    style={{ display: 'none' }}
+                    disabled={loading}
+                  />
+                  <div className="doc-drop-icon cert">
+                    <Award size={20} />
+                  </div>
+                  <div className="doc-drop-copy">
+                    <strong>Qualification Certificates</strong>
+                    <span>
+                      {certificateDocuments.length > 0
+                        ? `${certificateDocuments.length} certificate${certificateDocuments.length === 1 ? '' : 's'} attached`
+                        : 'Degrees, diplomas, or teaching certificates (multiple)'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-doc-upload"
+                    onClick={() => certInputRef.current?.click()}
+                    disabled={loading}
+                  >
+                    <Upload size={14} />
+                    Add Certificates
+                  </button>
+                </div>
+              </div>
+
+              {documents.length > 0 && (
+                <div className="uploaded-docs-list">
+                  {documents.map((doc) => (
+                    <div className="uploaded-doc-item" key={doc.id}>
+                      <div className="uploaded-doc-info">
+                        <span className={`doc-type-tag ${doc.category === 'CV' ? 'cv' : 'cert'}`}>
+                          {doc.category === 'CV' ? 'CV' : 'Certificate'}
+                        </span>
+                        <div className="uploaded-doc-meta">
+                          <strong title={doc.name}>{doc.name}</strong>
+                          <small>{formatFileSize(doc.size)}</small>
+                        </div>
+                      </div>
+
+                      <div className="uploaded-doc-actions">
+                        {(doc.mimeType?.startsWith('image/') || doc.mimeType === 'application/pdf') && (
+                          <button
+                            type="button"
+                            className="doc-icon-btn"
+                            title="Preview document"
+                            onClick={() => setPreviewDoc(doc)}
+                          >
+                            <Eye size={14} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="doc-icon-btn remove"
+                          title="Remove document"
+                          onClick={() => handleRemoveDocument(doc.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="input-field-group">
@@ -639,7 +877,7 @@ export default function CreatorRegister() {
                   'Submitting Application...'
                 ) : (
                   <>
-                    Submit Application <ArrowRight size={18} />
+                    Submit for Admin Approval <ArrowRight size={18} />
                   </>
                 )}
               </button>
@@ -671,11 +909,38 @@ export default function CreatorRegister() {
         </div>
       </div>
 
-      {/* Security Badge */}
       <div className="creator-security-badge">
         <ShieldCheck size={16} />
         <span>Content Creators are verified and approved by EduGenAI Administrators</span>
       </div>
+
+      {/* Inline Document Preview Modal */}
+      {previewDoc && (
+        <div className="doc-preview-overlay" onClick={() => setPreviewDoc(null)}>
+          <div className="doc-preview-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="doc-preview-header">
+              <div>
+                <strong>{previewDoc.name}</strong>
+                <span>{previewDoc.label} · {formatFileSize(previewDoc.size)}</span>
+              </div>
+              <button
+                type="button"
+                className="doc-preview-close"
+                onClick={() => setPreviewDoc(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="doc-preview-body">
+              {previewDoc.mimeType?.startsWith('image/') ? (
+                <img src={previewDoc.dataUrl} alt={previewDoc.name} />
+              ) : (
+                <iframe src={previewDoc.dataUrl} title={previewDoc.name} />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

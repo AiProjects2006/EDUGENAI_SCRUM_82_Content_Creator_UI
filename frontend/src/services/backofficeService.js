@@ -769,3 +769,203 @@ export const deleteActivityInBackoffice = async (id) => {
     method: 'DELETE'
   });
 };
+
+/**
+ * Unified Creator Analytics & Reports BFF
+ * Architecture flow: Content Creator UI -> API Gateway (:8087) -> Backoffice API (:8086)
+ *   -> Course + Enrollment + Activity + Progress Tracking Services
+ */
+export const fetchCreatorAnalyticsReportsFromBackoffice = async ({
+  creatorId = null,
+  creatorEmail = '',
+  creatorName = '',
+  subject = ''
+} = {}) => {
+  const params = new URLSearchParams();
+  if (creatorId) params.append('creatorId', String(creatorId));
+  if (creatorEmail) params.append('creatorEmail', creatorEmail);
+  if (creatorName) params.append('creatorName', creatorName);
+  if (subject && subject !== 'All Subjects' && subject !== 'All') {
+    params.append('subject', subject);
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestBackoffice(`/analytics-reports/creator${qs}`);
+};
+
+export const fetchBackofficeCreatorProgressReports = async () => {
+  return requestBackoffice('/analytics-reports/progress/creator/reports');
+};
+
+export const fetchBackofficeCreatorProgressEngagement = async () => {
+  return requestBackoffice('/analytics-reports/progress/creator/engagement');
+};
+
+export const downloadCreatorReportCsvFromBackoffice = async ({
+  type = 'summary',
+  creatorId = null,
+  creatorEmail = '',
+  creatorName = '',
+  subject = ''
+} = {}) => {
+  const params = new URLSearchParams();
+  params.append('type', type || 'summary');
+  if (creatorId) params.append('creatorId', String(creatorId));
+  if (creatorEmail) params.append('creatorEmail', creatorEmail);
+  if (creatorName) params.append('creatorName', creatorName);
+  if (subject && subject !== 'All Subjects' && subject !== 'All') {
+    params.append('subject', subject);
+  }
+  const qs = `?${params.toString()}`;
+  const token = getValidAccessToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const urls = [
+    `${GATEWAY_URL}/api/v1/backoffice/analytics-reports/creator/export${qs}`,
+    `${BACKOFFICE_URL}/api/v1/backoffice/analytics-reports/creator/export${qs}`
+  ];
+
+  for (const url of urls) {
+    try {
+      let res = await fetch(url, { headers });
+      if (res.status === 401 && headers.Authorization) {
+        clearInvalidBearerToken();
+        res = await fetch(url);
+      }
+      if (res.ok) {
+        return await res.text();
+      }
+    } catch {
+      // Try next route
+    }
+  }
+  return null;
+};
+
+/**
+ * Creator Student Engagement BFF
+ * Architecture flow: Content Creator UI -> API Gateway (:8087) -> Backoffice API (:8086)
+ *   -> Progress Tracking + Enrollment + User + Course Services
+ */
+export const fetchCreatorStudentEngagementFromBackoffice = async ({
+  creatorId = null,
+  creatorEmail = '',
+  creatorName = '',
+  range = '30d',
+  subject = ''
+} = {}) => {
+  const params = new URLSearchParams();
+  if (creatorId) params.append('creatorId', String(creatorId));
+  if (creatorEmail) params.append('creatorEmail', creatorEmail);
+  if (creatorName) params.append('creatorName', creatorName);
+  if (range) params.append('range', range);
+  if (subject && subject !== 'All Subjects' && subject !== 'All') {
+    params.append('subject', subject);
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestBackoffice(`/engagement/creator${qs}`);
+};
+
+export const sendStudentEngagementNudge = async (payload) => {
+  const res = await requestBackoffice('/engagement/creator/nudge', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  broadcastCourseChange('NOTIFICATION_SENT', res);
+  return res;
+};
+
+export const downloadCreatorEngagementCsvFromBackoffice = async ({
+  creatorId = null,
+  creatorEmail = '',
+  creatorName = '',
+  range = '30d',
+  subject = ''
+} = {}) => {
+  const params = new URLSearchParams();
+  if (creatorId) params.append('creatorId', String(creatorId));
+  if (creatorEmail) params.append('creatorEmail', creatorEmail);
+  if (creatorName) params.append('creatorName', creatorName);
+  if (range) params.append('range', range);
+  if (subject && subject !== 'All Subjects' && subject !== 'All') {
+    params.append('subject', subject);
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const token = getValidAccessToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const urls = [
+    `${GATEWAY_URL}/api/v1/backoffice/engagement/creator/export${qs}`,
+    `${BACKOFFICE_URL}/api/v1/backoffice/engagement/creator/export${qs}`
+  ];
+
+  for (const url of urls) {
+    try {
+      let res = await fetch(url, { headers });
+      if (res.status === 401 && headers.Authorization) {
+        clearInvalidBearerToken();
+        res = await fetch(url);
+      }
+      if (res.ok) {
+        return await res.text();
+      }
+    } catch {
+      // Try next route
+    }
+  }
+  return null;
+};
+
+/**
+ * Creator Settings BFF
+ * Architecture flow: Content Creator UI -> API Gateway (:8087) -> Backoffice API (:8086)
+ *   -> Settings Service (:8089)
+ */
+const CREATOR_SETTINGS_KEY_PREFIX = 'edugenai_creator_settings_';
+
+export const fetchCreatorSettingsFromBackoffice = async (userId = 1) => {
+  const numericId = Number(userId) > 0 ? Number(userId) : 1;
+  try {
+    const data = await requestBackoffice(`/settings/creator/${numericId}`);
+    if (data && typeof data === 'object') {
+      try {
+        localStorage.setItem(`${CREATOR_SETTINGS_KEY_PREFIX}${numericId}`, JSON.stringify(data));
+      } catch {
+        // ignore storage quota errors
+      }
+      return data;
+    }
+  } catch {
+    // fallback to cached local settings
+  }
+  try {
+    const raw = localStorage.getItem(`${CREATOR_SETTINGS_KEY_PREFIX}${numericId}`);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+};
+
+export const saveCreatorSettingsInBackoffice = async (userId = 1, settingsPayload = {}) => {
+  const numericId = Number(userId) > 0 ? Number(userId) : 1;
+  try {
+    localStorage.setItem(`${CREATOR_SETTINGS_KEY_PREFIX}${numericId}`, JSON.stringify(settingsPayload));
+  } catch {
+    // ignore storage quota errors
+  }
+  try {
+    const saved = await requestBackoffice(`/settings/creator/${numericId}`, {
+      method: 'PUT',
+      body: JSON.stringify(settingsPayload)
+    });
+    if (saved && typeof saved === 'object') {
+      try {
+        localStorage.setItem(`${CREATOR_SETTINGS_KEY_PREFIX}${numericId}`, JSON.stringify(saved));
+      } catch {
+        // ignore storage quota errors
+      }
+      return saved;
+    }
+  } catch {
+    // local cache already saved
+  }
+  return { userId: numericId, ...settingsPayload, syncedWithSettingsService: false };
+};

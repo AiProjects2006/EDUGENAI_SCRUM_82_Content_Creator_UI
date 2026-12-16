@@ -1,49 +1,48 @@
 import "./EngagementInsights.css";
 
-function EngagementInsights() {
+function EngagementInsights({ courses = [], analytics = null, loading = false }) {
+    const summary = analytics?.summary || {};
+    const enrolledLearners = Number(summary.enrolledLearners ?? 0);
+    const completionRate = Number(summary.completionRate ?? 0);
+    const averageScore = Number(summary.averageScore ?? 0);
+    const totalActivities = Number(summary.totalActivities ?? 0);
+    const publishedCount = courses.filter((c) => {
+        const st = String(c.status || "").toLowerCase();
+        return st === "published" || st === "approved";
+    }).length;
 
     return (
-
         <div className="engagement-card">
-
             <h3>Engagement Insights</h3>
 
             <div className="insight">
-
-                <span>Weekly Views</span>
-
-                <strong>8,420</strong>
-
+                <span>Enrolled Learners</span>
+                <strong>{loading ? "—" : enrolledLearners.toLocaleString()}</strong>
             </div>
 
             <div className="insight">
-
                 <span>Completion Rate</span>
-
-                <strong>91%</strong>
-
+                <strong>{loading ? "—" : `${Math.round(completionRate)}%`}</strong>
             </div>
 
             <div className="insight">
-
-                <span>Average Quiz Score</span>
-
-                <strong>88%</strong>
-
+                <span>Average Learner Score</span>
+                <strong>
+                    {loading ? "—" : averageScore > 0 ? `${Math.round(averageScore)}%` : "—"}
+                </strong>
             </div>
 
             <div className="insight">
-
-                <span>AI Content Generated</span>
-
-                <strong>215</strong>
-
+                <span>AI &amp; Learning Activities</span>
+                <strong>{loading ? "—" : totalActivities.toLocaleString()}</strong>
             </div>
 
+            <div className="insight">
+                <span>Published Courses</span>
+                <strong>{loading ? "—" : publishedCount}</strong>
+            </div>
         </div>
-
     );
-
 }
 
 export default EngagementInsights;
